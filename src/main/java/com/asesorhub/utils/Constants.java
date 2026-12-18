@@ -9,6 +9,8 @@ public class Constants {
 
     //Cache
     public static final String LOGIN_ATTEMPTS_CACHE = "loginAttempts";
+    public static final int MAX_LOGIN_ATTEMPTS = 5;
+    public static final long LOGIN_LOCKOUT_DURATION_MINUTES = 15L;
 
     // JWT
     public static final String ISSUER_INFO = "space-api";

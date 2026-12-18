@@ -7,6 +7,7 @@ import com.asesorhub.dto.LoginRequestJson;
 import com.asesorhub.dto.LoginResponseJson;
 import com.asesorhub.service.user.AccountService;
 import com.asesorhub.service.user.JwtService;
+import com.asesorhub.service.user.LoginAttemptService;
 import com.asesorhub.utils.enums.AccountType;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.swagger.v3.oas.annotations.Operation;
@@ -16,15 +17,17 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.util.MultiValueMap;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -49,6 +52,7 @@ public class AccountController {
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
     private final AccountService accountService;
+    private final LoginAttemptService loginAttemptService;
 
     @Operation(summary = "Account Login", description = "Login for accounts")
     @ApiResponse(responseCode = "200", description = "OK", content = @Content(mediaType = "application/json", schema = @Schema(implementation = LoginResponseJson.class)))
@@ -56,19 +60,42 @@ public class AccountController {
     @ApiResponse(responseCode = "401", description = "UNAUTHORIZED", content = @Content(mediaType = "application/json", schema = @Schema(implementation = HttpErrorInfoJson.class)))
     @ApiResponse(responseCode = "403", description = "FORBIDDEN", content = @Content(mediaType = "application/json", schema = @Schema(implementation = HttpErrorInfoJson.class)))
     @ApiResponse(responseCode = "404", description = "NOT FOUND", content = @Content(mediaType = "application/json", schema = @Schema(implementation = HttpErrorInfoJson.class)))
+    @ApiResponse(responseCode = "429", description = "TOO MANY REQUESTS", content = @Content(mediaType = "application/json", schema = @Schema(implementation = HttpErrorInfoJson.class)))
     @ApiResponse(responseCode = "500", description = "INTERNAL SERVER ERROR", content = @Content(mediaType = "application/json", schema = @Schema(implementation = HttpErrorInfoJson.class)))
     @PostMapping("/login")
-    public ResponseEntity<LoginResponseJson> login(@RequestBody @NotNull LoginRequestJson loginRequestJson) throws JsonProcessingException {
-        Authentication authentication = authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(loginRequestJson.getUsername(), loginRequestJson.getPassword()));
+    public ResponseEntity<LoginResponseJson> login(@RequestBody @NotNull LoginRequestJson loginRequestJson, HttpServletRequest request) throws JsonProcessingException {
+        final String username = loginRequestJson.getUsername();
+        final String clientIp = loginAttemptService.extractClientIp(request);
+
+        loginAttemptService.checkNotBlocked(username, clientIp);
+
+        final Authentication authentication;
+        try {
+            authentication = authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(username, loginRequestJson.getPassword())
+            );
+        } catch (AuthenticationException ex) {
+            var lockoutException = loginAttemptService.recordFailedAttempt(username, clientIp);
+            if (lockoutException.isPresent()) {
+                throw lockoutException.get();
+            }
+            throw ex;
+        }
+
         if (authentication.isAuthenticated()) {
+            loginAttemptService.resetAttempts(username, clientIp);
             var loginResponseJson = LoginResponseJson.builder()
                     .type("Bearer")
                     .token(jwtService.generateToken(authentication))
                     .build();
             return ResponseEntity.ok().body(loginResponseJson);
-        } else {
-            throw new UsernameNotFoundException("Invalid user request");
         }
+
+        var lockoutException = loginAttemptService.recordFailedAttempt(username, clientIp);
+        if (lockoutException.isPresent()) {
+            throw lockoutException.get();
+        }
+        throw new BadCredentialsException("Invalid username or password");
     }
 
     @Operation(summary = "Account Create", description = "Create for accounts assigning a type")

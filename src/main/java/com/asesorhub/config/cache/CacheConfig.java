@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Primary;
 import java.util.concurrent.TimeUnit;
 
 import static com.asesorhub.utils.Constants.LOGIN_ATTEMPTS_CACHE;
+import static com.asesorhub.utils.Constants.LOGIN_LOCKOUT_DURATION_MINUTES;
 
 @Configuration
 @EnableCaching
@@ -21,8 +22,8 @@ public class CacheConfig {
     public CacheManager cacheManagerLogin() {
         CaffeineCacheManager cacheManager = new CaffeineCacheManager(LOGIN_ATTEMPTS_CACHE);
         cacheManager.setCaffeine(Caffeine.newBuilder()
-                .expireAfterWrite(24, TimeUnit.HOURS)
-                .maximumSize(100));
+                .expireAfterWrite(LOGIN_LOCKOUT_DURATION_MINUTES, TimeUnit.MINUTES)
+                .maximumSize(10_000));
         return cacheManager;
     }
 }
